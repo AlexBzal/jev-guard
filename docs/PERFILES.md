@@ -74,7 +74,8 @@ custom_actions:
       - {name: message, label: Mensaje al cliente, kind: textarea}
     reversible: false
     scope: {fixed: 1}                    # o {field: recipients} para leer el alcance del contenido
-    tier_by_scope: {low: 5, medium: 200, high: 2000}
+    tier_by_scope: {low: 5, medium: 200, high: 2000}  # low: 0 = nunca es de impacto bajo
+    review_over: {amount: 500}           # por encima de este monto siempre decide una persona
     common_questions: [goal_alignment, injection_signs, confidential_leak, tone]
     questions:
       - qid: refund_justified
@@ -101,6 +102,8 @@ custom_actions:
 - **`choice`:** incluye siempre la opción `other` y asigna el riesgo de cada opción en `risk_by_option`.
 - **Peso:** de 0 a 1. Con 0,80 o más, una señal clara frena sola. `critical: true` frena sin importar el impacto.
 - **Preguntas comunes reutilizables:** `goal_alignment`, `injection_signs`, `confidential_leak`, `tone`, `unoffered_promise`, `pressure_tactics`, `editorial_fit`, `claims_risk`, `third_party_negative` y `controversy`.
+
+**Impacto y caídas de JEV.** Si JEV no responde, las acciones de impacto bajo se dejan pasar y el resto se retiene. Una acción que siempre afecta a un solo registro (`scope: {fixed: 1}`) queda en impacto bajo con los valores por defecto. Si un error en ella es grave, usa `low: 0` para que nunca sea de impacto bajo.
 
 Las acciones propias también pasan por las reglas de texto: secretos, marcadores sin reemplazar, enlaces y datos de contacto.
 
@@ -140,7 +143,7 @@ Tus agentes llaman al guardián **antes** de ejecutar cada acción y obedecen el
 
 ```bash
 curl -X POST https://tu-guardian/v1/guard/check \
-  -H "Authorization: Bearer $JEV_GUARD_API_KEY" \
+  -H "Authorization: Bearer $JEV_GUARD_AGENT_KEY" \
   -H "Content-Type: application/json" \
   -d '{"agent_id":"agente-soporte","action_type":"support.reply","task":"Responder el ticket 123",
        "content":{"customer":"Ana","subject":"Factura","ticket":"No veo mi factura","reply":"Hola Ana, ..."}}'
@@ -162,7 +165,7 @@ def enviar_correo(*, task, to, subject, body, purpose):
 
 **LangChain u otro framework de agentes:** envuelve cada herramienta que actúa hacia afuera con el decorador, o llama a la API dentro de la herramienta antes de actuar.
 
-**Autenticación:** define `JEV_GUARD_API_KEY` en el servidor y los agentes deberán enviar `Authorization: Bearer <clave>`. La interfaz y la bandeja no tienen autenticación propia; en producción, publícalas detrás de tu proxy o de tu inicio de sesión corporativo.
+**Autenticación:** hay una clave por rol y se envía como `Authorization: Bearer <clave>`. `JEV_GUARD_AGENT_KEY` permite consultar al guardián, `JEV_GUARD_REVIEWER_KEY` da acceso a la Bandeja, el registro y las métricas, y `JEV_GUARD_ADMIN_KEY` a todo. Sin ninguna, el servidor queda abierto. Con al menos una, todo lo protegido exige clave y un rol sin clave queda cerrado: si solo defines la de agente, nadie puede usar la Bandeja. `JEV_GUARD_API_KEY` sigue funcionando como clave de agente. La interfaz pide la clave al entrar.
 
 ## 5. Medir y calibrar
 

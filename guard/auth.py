@@ -11,6 +11,8 @@ Configuración vía variables de entorno:
 - JEV_GUARD_AGENT_KEY / JEV_GUARD_API_KEY: clave para agentes de IA.
 
 Si ninguna variable está definida, el sistema opera en modo abierto (desarrollo/demo local).
+Basta con definir una para que todo lo protegido exija clave: un rol sin clave configurada
+queda cerrado, no abierto. Con solo la clave de agente, nadie entra a la Bandeja.
 """
 from __future__ import annotations
 
@@ -33,6 +35,13 @@ ROLE_PERMISSIONS: dict[Role, set[Role]] = {
     Role.ADMIN: {Role.ADMIN, Role.REVIEWER, Role.AGENT},
     Role.REVIEWER: {Role.REVIEWER},
     Role.AGENT: {Role.AGENT},
+}
+
+
+KEY_VARIABLES: dict[Role, str] = {
+    Role.ADMIN: "JEV_GUARD_ADMIN_KEY",
+    Role.REVIEWER: "JEV_GUARD_REVIEWER_KEY",
+    Role.AGENT: "JEV_GUARD_AGENT_KEY",
 }
 
 
@@ -90,7 +99,8 @@ def authenticate_token(token: str | None) -> Role | None:
 def require_role(*required_roles: Role, allow_sandbox: bool = False) -> Callable:
     """Genera una dependencia FastAPI que exige uno de los roles requeridos.
 
-    Si no hay claves configuradas para ese rol en el entorno, permite el acceso libre.
+    Sin ninguna clave configurada, permite el acceso libre. Con al menos una, cierra por defecto:
+    si ninguna clave configurada cubre los roles requeridos, responde 403 a todos.
     Si allow_sandbox=True y sandbox=true en query, permite el acceso sin clave.
     """
     def dependency(
@@ -108,16 +118,13 @@ def require_role(*required_roles: Role, allow_sandbox: bool = False) -> Callable
             # Modo abierto / local sin claves definidas
             return None
 
-        # Verificar si hay claves configuradas que puedan satisfacer los roles requeridos
-        applicable_keys = False
-        for req in required_roles:
-            if req in configured or Role.ADMIN in configured:
-                applicable_keys = True
-                break
-
-        if not applicable_keys:
-            # No hay clave definida para este rol específico ni admin key: permitir acceso
-            return None
+        if not any(ROLE_PERMISSIONS[role] & set(required_roles) for role in configured):
+            # Ninguna clave configurada da acceso a este recurso: pedir una no serviría de nada.
+            variables = " o ".join(KEY_VARIABLES[r] for r in dict.fromkeys((*required_roles, Role.ADMIN)))
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Recurso cerrado: el servidor no tiene configurada una clave que lo habilite. Define {variables}.",
+            )
 
         extracted = extract_token(authorization, x_api_key, token)
         if not extracted:

@@ -78,7 +78,7 @@ El archivo `render.yaml` crea un servicio web en el plan gratis, con el perfil `
 - **El servicio se duerme** tras 15 minutos sin visitas y tarda cerca de un minuto en despertar.
 - **El disco no persiste:** el registro de decisiones se reinicia cada vez que el servicio se reinicia o despierta.
 - **Los controles de la demo son públicos:** cualquiera con el enlace puede arrancar los agentes simulados o reiniciar el registro. Los agentes se apagan solos a los 10 minutos.
-- **Variables opcionales:** con `TYPESAFE_API_KEY` se usa JEV real. Con `JEV_GUARD_API_KEY`, los agentes deben autenticarse. Con `JEV_GUARD_PROFILE` eliges el perfil.
+- **Variables opcionales:** con `TYPESAFE_API_KEY` se usa JEV real. Con `JEV_GUARD_ADMIN_KEY`, `JEV_GUARD_REVIEWER_KEY` y `JEV_GUARD_AGENT_KEY` se exige clave según el rol; basta definir una para cerrar todo lo protegido, así que incluye siempre la de administrador. Con `JEV_GUARD_PROFILE` eliges el perfil.
 
 ## Desarrollo
 

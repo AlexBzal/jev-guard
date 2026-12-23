@@ -24,5 +24,11 @@ services:
         value: "600"
       - key: TYPESAFE_API_KEY        # opcional: si se completa, usa JEV real en vez del simulador
         sync: false
-      - key: JEV_GUARD_API_KEY       # opcional: si se completa, los agentes deben enviar "Authorization: Bearer <clave>"
+      # Claves de acceso, opcionales. Sin ninguna, todo queda abierto. Con al menos una, todo exige clave:
+      # si defines la de agentes, define también la de administrador o nadie podrá usar la Bandeja.
+      - key: JEV_GUARD_ADMIN_KEY     # acceso total: Bandeja, métricas y controles de la demo
+        sync: false
+      - key: JEV_GUARD_REVIEWER_KEY  # Bandeja, registro y métricas
+        sync: false
+      - key: JEV_GUARD_AGENT_KEY     # agentes: "Authorization: Bearer <clave>"
         sync: false
