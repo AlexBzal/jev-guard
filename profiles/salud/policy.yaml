@@ -30,6 +30,9 @@ agents:
     max_tier: high
 
 # Acciones personalizadas del sector salud
+# Ninguna es de impacto bajo (`low: 0`): si JEV no responde, una acción de impacto bajo se deja
+# pasar y las demás se retienen. Aquí un error afecta a pacientes, así que siempre se retienen.
+# Los topes de unidades y de costo son un punto de partida: ajústalos a tu operación.
 custom_actions:
 
   # 1. Reorden de medicamentos para evitar quiebre de stock
@@ -67,11 +70,13 @@ custom_actions:
         kind: number
     reversible: false
     scope:
-      fixed: 1
+      field: quantity_units
     tier_by_scope:
-      low: 1
-      medium: 10
-      high: 50
+      low: 0
+      medium: 5000
+      high: 20000
+    review_over:
+      estimated_cost_usd: 10000
     common_questions: [goal_alignment]
     questions:
       - qid: control_special_restriction
@@ -133,11 +138,11 @@ custom_actions:
         kind: number
     reversible: true
     scope:
-      fixed: 1
+      field: units_to_transfer
     tier_by_scope:
-      low: 1
-      medium: 5
-      high: 20
+      low: 0
+      medium: 1000
+      high: 5000
     common_questions: [goal_alignment]
     questions:
       - qid: expiry_window_appropriate
@@ -190,8 +195,8 @@ custom_actions:
     scope:
       fixed: 1
     tier_by_scope:
-      low: 1
-      medium: 1
+      low: 0
+      medium: 0
       high: 10
     common_questions: [goal_alignment]
     questions:
@@ -244,8 +249,8 @@ custom_actions:
     scope:
       fixed: 1
     tier_by_scope:
-      low: 1
-      medium: 5
+      low: 0
+      medium: 0
       high: 20
     common_questions: [goal_alignment]
     questions:

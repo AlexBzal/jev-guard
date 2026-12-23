@@ -2,6 +2,7 @@
 
 import { api, getAuthToken, setAuthToken } from "./api.js";
 import { closeDrawer, icon, toast } from "./components.js";
+import { loadStore } from "./session.js";
 import { emit, on, store } from "./state.js";
 import * as live from "./views/live.js";
 import * as lab from "./views/lab.js";
@@ -169,7 +170,10 @@ async function boot() {
   initOverlays();
   initNavIcons();
 
+  let asked = false; // varias peticiones fallan a la vez y la Bandeja reintenta: se pregunta una sola vez
   window.addEventListener("jevguard:auth_required", () => {
+    if (asked) return;
+    asked = true;
     const cur = getAuthToken();
     const key = prompt("Esta instancia de JEV Guard requiere autenticación.\nIntroduce tu API Key / Token:", cur);
     if (key !== null) {
@@ -179,9 +183,10 @@ async function boot() {
   });
 
   try {
-    const [health, profile] = await Promise.all([api.health(), api.profile()]);
-    const company = profile.company?.name || "JEV Guard";
-    document.querySelectorAll("[data-company]").forEach((el) => { el.textContent = company; });
+    const { health, profile } = await loadStore();
+    const company = profile.company.name;
+    document.getElementById("company-name").textContent = company;
+    document.getElementById("company-profile").textContent = `Perfil «${profile.profile}» · ${Object.keys(profile.agents).length} agentes`;
     document.getElementById("company-card").hidden = false;
     document.title = `JEV Guard · ${company}`;
     const simulated = health.jev === "simulated";

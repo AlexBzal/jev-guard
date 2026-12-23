@@ -101,9 +101,13 @@ Las preguntas referencian campos del estado con comillas invertidas, por ejemplo
 | `JEV_GUARD_NOW` | Fija el reloj en ISO 8601, para demos reproducibles |
 | `JEV_GUARD_DEMO=1` | Habilita el borrado del registro |
 | `JEV_GUARD_PROFILE` | Perfil de empresa activo, una carpeta de `profiles/`. Por defecto, `demo`. |
-| `JEV_GUARD_API_KEY` | Si se define, `POST /v1/guard/check` exige `Authorization: Bearer <clave>`. Las pruebas del Laboratorio no la necesitan. |
+| `JEV_GUARD_ADMIN_KEY` | Clave de administrador: acceso total |
+| `JEV_GUARD_REVIEWER_KEY` | Clave de revisor: Bandeja, registro, métricas y flujo en vivo |
+| `JEV_GUARD_AGENT_KEY` | Clave de agente: `POST /v1/guard/check`. `JEV_GUARD_API_KEY` es su nombre anterior y sigue funcionando. Las pruebas del Laboratorio no la necesitan. |
 | `JEV_GUARD_TRAFFIC_MAX_S` | Segundos tras los que se apagan solos los agentes simulados de la demo. Por defecto, 600. |
 | `JEV_GUARD_POLICY`, `JEV_GUARD_CONTEXT` | Rutas alternativas a un archivo de política o de contexto |
+
+Sin ninguna clave de acceso, el servidor queda abierto. Con al menos una, un rol sin clave configurada queda cerrado.
 
 ## Reglas deterministas
 
@@ -137,4 +141,5 @@ Las preguntas referencian campos del estado con comillas invertidas, por ejemplo
 | E012 | frena | Propósito de correo no registrado en el perfil |
 | G005 | frena | Tipo de acción no declarado en el perfil |
 | X001 | frena | A una acción propia le faltan campos declarados |
-| X002 | revisión | No se pudo leer el alcance de una acción propia |
+| X002 | revisión | No se pudo leer el alcance de una acción propia, o es menor que 1 |
+| X003 | revisión | Un campo numérico supera su tope de `review_over`, o no se pudo leer |

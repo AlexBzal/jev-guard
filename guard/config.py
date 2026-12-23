@@ -136,8 +136,17 @@ class CustomActionSpec(BaseModel):
     # Alcance máximo de cada tier; por encima del de `high` la acción es crítica.
     tier_by_scope: dict[Literal["low", "medium", "high"], int] = Field(
         default_factory=lambda: {"low": 5, "medium": 200, "high": 2000})
+    # Tope por campo numérico: por encima, la acción siempre pasa por una persona.
+    review_over: dict[str, float] = Field(default_factory=dict)
     common_questions: list[str] = Field(default_factory=lambda: ["goal_alignment", "injection_signs"])
     questions: list[QuestionSpec] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _limits_use_declared_fields(self) -> "CustomActionSpec":
+        unknown = set(self.review_over) - {f.name for f in self.fields}
+        if unknown:
+            raise ValueError(f"review_over usa campos no declarados en `fields`: {sorted(unknown)}")
+        return self
 
 
 class Policy(BaseModel):

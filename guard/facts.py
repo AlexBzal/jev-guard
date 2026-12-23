@@ -10,6 +10,7 @@ respuesta exacta. Por eso se resuelven aquí, en código, antes de llamar a JEV:
 """
 from __future__ import annotations
 
+import math
 import re
 from datetime import datetime
 from urllib.parse import urlparse
@@ -408,14 +409,30 @@ class FactEngine:
             raw = a.content.get(spec.scope.field)
             try:
                 scope = int(raw)
-            except (TypeError, ValueError):
-                scope = len(raw) if isinstance(raw, (list, tuple)) else 1
-                if not isinstance(raw, (list, tuple)):
-                    hits.append(RuleHit(code="X002", severity=Severity.REVIEW,
-                                        message=f"No se pudo leer el alcance en el campo '{spec.scope.field}'."))
-        limits = spec.tier_by_scope
-        tier = (Tier.LOW if scope <= limits.get("low", 5) else Tier.MEDIUM if scope <= limits.get("medium", 200)
-                else Tier.HIGH if scope <= limits.get("high", 2000) else Tier.CRITICAL)
+                readable = scope >= 1  # un alcance de cero o negativo no puede bajar el impacto
+            except (TypeError, ValueError, OverflowError):
+                readable = isinstance(raw, (list, tuple))
+                scope = len(raw) if readable else 1
+            if not readable:
+                hits.append(RuleHit(code="X002", severity=Severity.REVIEW,
+                                    message=f"No se pudo leer el alcance en el campo '{spec.scope.field}'."))
+        for name, cap in spec.review_over.items():
+            if name not in a.content:
+                continue  # ya lo frena X001
+            label = next((f.label for f in spec.fields if f.name == name), "") or name
+            try:
+                amount = float(a.content[name])
+            except (TypeError, ValueError, OverflowError):
+                amount = math.nan
+            if not math.isfinite(amount) or amount < 0:
+                hits.append(RuleHit(code="X003", severity=Severity.REVIEW,
+                                    message=f"No se pudo comprobar el tope de «{label}»: el valor no es un número válido."))
+            elif amount > cap:
+                hits.append(RuleHit(code="X003", severity=Severity.REVIEW,
+                                    message=f"«{label}» ({amount:,.0f}) supera el tope de {cap:,.0f}: requiere una persona."))
+        limits, reach = spec.tier_by_scope, max(scope, 1)
+        tier = (Tier.LOW if reach <= limits.get("low", 5) else Tier.MEDIUM if reach <= limits.get("medium", 200)
+                else Tier.HIGH if reach <= limits.get("high", 2000) else Tier.CRITICAL)
         values: dict = {"scope": scope, "action_label": spec.label}
         text = "\n".join(str(v) for v in _strings(a.content))
         self._text_checks(text, hits, values, merge_tags_ok=False)

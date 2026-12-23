@@ -189,3 +189,13 @@ No había una skill de diseño aplicable: la única instalada pertenece a otro p
 ### Pendiente
 
 - Correr `scripts/smoke_jev.py` y `scripts/eval.py` con una clave real de TypeSafe. Validar que las instrucciones en español rinden bien, especialmente en las preguntas propias de cada perfil, y comparar contra el simulador.
+
+## 2026-12-23: revisión de RBAC, persistencia y perfil de salud
+
+Una revisión del commit que agregó roles, Postgres, Redis, reintentos y el perfil `salud` encontró tres fallas que las pruebas no detectaban.
+
+1. **Laboratorio vacío.** El arranque de la interfaz dejó de cargar los casos, el perfil y la política. La carga vive ahora en `ui/js/session.js`, con una prueba que la ejecuta en Node. Si la política exige una clave que no se tiene, el resto de la interfaz sigue funcionando, y la clave se pide una sola vez.
+2. **Con JEV caído, el perfil `salud` permitía todo,** incluido un pedido de fentanilo, porque sus acciones quedaban en impacto bajo. Ninguna es ya de impacto bajo, y el impacto de pedidos y traslados depende de las unidades. Se agregó `review_over` (regla X003): topes por campo numérico por encima de los cuales decide una persona. Un alcance menor que 1 también va a revisión (X002).
+3. **Bandeja abierta con solo la clave de agente.** Un rol sin clave configurada quedaba abierto. Ahora, con al menos una clave definida, queda cerrado. **Cambio de comportamiento:** quien use solo `JEV_GUARD_API_KEY` debe definir también `JEV_GUARD_ADMIN_KEY` o `JEV_GUARD_REVIEWER_KEY` para entrar a la Bandeja.
+
+Los topes del perfil `salud` son un punto de partida y no salen de datos reales.
