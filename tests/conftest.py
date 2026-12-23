@@ -14,6 +14,12 @@ from guard.store import DecisionStore  # noqa: E402
 NOW = datetime(2026, 10, 16, 15, 0, tzinfo=timezone.utc)  # 10:00 en Bogotá
 
 
+@pytest.fixture(autouse=True)
+def _fixed_test_clock(monkeypatch):
+    """Fija JEV_GUARD_NOW en todos los tests para evitar fallos por horario no comercial (regla E007)."""
+    monkeypatch.setenv("JEV_GUARD_NOW", NOW.isoformat())
+
+
 @pytest.fixture
 def policy():
     return load_policy()

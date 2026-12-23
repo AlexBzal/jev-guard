@@ -1,6 +1,6 @@
 // Arranque de la interfaz: enrutador con transiciones, atajos, conexión en vivo, tema, tooltip y panel lateral.
 
-import { api } from "./api.js";
+import { api, getAuthToken, setAuthToken } from "./api.js";
 import { closeDrawer, icon, toast } from "./components.js";
 import { emit, on, store } from "./state.js";
 import * as live from "./views/live.js";
@@ -132,7 +132,9 @@ function setConn(state) {
 }
 
 function initStream() {
-  const es = new EventSource("/v1/stream");
+  const token = getAuthToken();
+  const url = token ? `/v1/stream?token=${encodeURIComponent(token)}` : "/v1/stream";
+  const es = new EventSource(url);
   setConn("connecting");
   es.onopen = () => setConn("live");
   es.onerror = () => setConn("down"); // EventSource reintenta solo
@@ -159,19 +161,27 @@ async function refreshPending() {
   try { setPending((await api.pending()).length); } catch (e) { /* se reintenta en el próximo ciclo */ }
 }
 
-// -- arranque ------------------------------------------------------------------------------------
+// -- arranque ----------------------------------------------------------------------------------
 
 async function boot() {
   initTheme();
-  initNavIcons();
   initTooltip();
   initOverlays();
+  initNavIcons();
+
+  window.addEventListener("jevguard:auth_required", () => {
+    const cur = getAuthToken();
+    const key = prompt("Esta instancia de JEV Guard requiere autenticación.\nIntroduce tu API Key / Token:", cur);
+    if (key !== null) {
+      setAuthToken(key);
+      location.reload();
+    }
+  });
+
   try {
-    const [health, policy, scenarios, profile] = await Promise.all([api.health(), api.policy(), api.scenarios(), api.profile()]);
-    Object.assign(store, { health, policy, scenarios, profile });
-    const company = profile.company.name;
-    document.getElementById("company-name").textContent = company;
-    document.getElementById("company-profile").textContent = `Perfil «${profile.profile}» · ${Object.keys(profile.agents).length} agentes`;
+    const [health, profile] = await Promise.all([api.health(), api.profile()]);
+    const company = profile.company?.name || "JEV Guard";
+    document.querySelectorAll("[data-company]").forEach((el) => { el.textContent = company; });
     document.getElementById("company-card").hidden = false;
     document.title = `JEV Guard · ${company}`;
     const simulated = health.jev === "simulated";

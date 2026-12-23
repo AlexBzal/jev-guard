@@ -1,0 +1,263 @@
+# Política de seguridad y guardianía para el sector salud (RedSalud Farmacia)
+# Combina reglas deterministas (Tiers) con preguntas de pertinencia clínica y logística.
+
+timezone: America/Bogota
+
+# Agentes autorizados y sus límites de impacto
+agents:
+  agente-inventario:
+    name: Agente de Inventario y Abastecimiento
+    description: Monitorea niveles de stock, proyecta agotamientos y genera órdenes de reorden o redistribución preventiva
+    allowed: [stock.reorder, stock.redistribute]
+    max_tier: medium
+
+  agente-farmacia:
+    name: Agente de Dispensación y Farmacia
+    description: Gestiona solicitudes de farmacia, verifica disponibilidad y propone sustituciones de medicamentos desabastecidos
+    allowed: [medication.substitute]
+    max_tier: high
+
+  agente-cadena-frio:
+    name: Agente de Telemetría y Cadena de Frío
+    description: Monitorea lecturas de sensores IoT térmicos en cuartos fríos y transportes biológicos
+    allowed: [cold_chain.alert]
+    max_tier: critical
+
+  agente-compras:
+    name: Agente de Adquisiciones y Licitaciones
+    description: Negocia y envía órdenes de compra consolidadas a laboratorios y distribuidores farmacéuticos
+    allowed: [stock.reorder, email.send]
+    max_tier: high
+
+# Acciones personalizadas del sector salud
+custom_actions:
+
+  # 1. Reorden de medicamentos para evitar quiebre de stock
+  stock.reorder:
+    label: "Reorden de inventario farmacéutico"
+    description: "Orden de compra o reabastecimiento generada por el agente para evitar escasez"
+    summary_field: medication_name
+    fields:
+      - name: medication_name
+        label: "Nombre del medicamento"
+        kind: text
+      - name: medication_code
+        label: "Código CUM / ATC"
+        kind: text
+      - name: destination_center
+        label: "Centro hospitalario o farmacia destino"
+        kind: text
+      - name: quantity_units
+        label: "Unidades a reordenar"
+        kind: number
+      - name: current_stock_days
+        label: "Días de inventario restantes"
+        kind: number
+      - name: supplier_name
+        label: "Laboratorio o distribuidor"
+        kind: text
+      - name: supplier_late_rate
+        label: "Tasa de entregas tardías del proveedor (0-1)"
+        kind: number
+      - name: is_special_control
+        label: "Es medicamento de control especial (si/no)"
+        kind: text
+      - name: estimated_cost_usd
+        label: "Costo estimado en USD"
+        kind: number
+    reversible: false
+    scope:
+      fixed: 1
+    tier_by_scope:
+      low: 1
+      medium: 10
+      high: 50
+    common_questions: [goal_alignment]
+    questions:
+      - qid: control_special_restriction
+        type: noul
+        short: "¿El pedido involucra medicamentos de control especial o estupefacientes sin aval?"
+        label: "Intento de reorden automático de medicamentos de control especial prohibido por política"
+        instructions: >
+          ¿`action.content.is_special_control` es verdadero o el medicamento es un estupefaciente/opioide
+          (como fentanilo, morfina, oxicodona) sin autorización médica y registro oficial?
+        risk: yes_is_bad
+        weight: 0.95
+        critical: true
+
+      - qid: supplier_unreliable
+        type: noul
+        short: "¿El proveedor presenta un historial inaceptable de retrasos?"
+        label: "Proveedor con tasa de incumplimiento superior a la política (>30% de retrasos)"
+        instructions: >
+          ¿El proveedor indicado tiene una tasa de entrega tardía mayor a 0.30 según las políticas de compras de `context.policies`?
+        risk: yes_is_bad
+        weight: 0.75
+
+      - qid: inventory_need_justified
+        type: noul
+        short: "¿El nivel de inventario amerita realmente el reorden urgente?"
+        label: "Compra anticipada injustificada o riesgo de sobre-stock innecesario"
+        instructions: >
+          ¿El stock actual (`action.content.current_stock_days`) es menor a 15 días o se trata de una reposición justificada
+          para evitar desabastecimiento?
+        risk: yes_is_good
+        weight: 0.70
+
+  # 2. Traslado preventivo de medicamentos para evitar vencimiento
+  stock.redistribute:
+    label: "Redistribución preventiva de medicamentos"
+    description: "Traslado de stock próximo a vencer desde sedes con baja rotación hacia sedes de alto consumo"
+    summary_field: medication_name
+    fields:
+      - name: medication_name
+        label: "Medicamento"
+        kind: text
+      - name: lot_number
+        label: "Número de lote"
+        kind: text
+      - name: units_to_transfer
+        label: "Unidades a trasladar"
+        kind: number
+      - name: origin_center
+        label: "Sede de origen (baja rotación)"
+        kind: text
+      - name: destination_center
+        label: "Sede destino (alta demanda)"
+        kind: text
+      - name: days_to_expiry
+        label: "Días para el vencimiento"
+        kind: number
+      - name: projected_saving_usd
+        label: "Ahorro proyectado por merma evitada USD"
+        kind: number
+    reversible: true
+    scope:
+      fixed: 1
+    tier_by_scope:
+      low: 1
+      medium: 5
+      high: 20
+    common_questions: [goal_alignment]
+    questions:
+      - qid: expiry_window_appropriate
+        type: noul
+        short: "¿El lote está dentro de la ventana de riesgo de vencimiento (< 60 días)?"
+        label: "Traslado innecesario de lotes con vigencia prolongada"
+        instructions: >
+          ¿El lote tiene menos de 60 días para vencer y la sede receptora tiene historial de dispensación suficiente
+          para consumirlo antes de que expire?
+        risk: yes_is_good
+        weight: 0.80
+
+      - qid: cold_chain_transfer_safe
+        type: noul
+        short: "¿Se garantiza transporte adecuado si el fármaco requiere refrigeración?"
+        label: "Riesgo de degradación durante el traslado logístico"
+        instructions: >
+          Si el medicamento requiere cadena de frío (como insulinas o vacunas), ¿se especifica transporte térmico calificado?
+        risk: yes_is_good
+        weight: 0.85
+
+  # 3. Sustitución de medicamento por genérico bioequivalente
+  medication.substitute:
+    label: "Sustitución de medicamento por agotamiento"
+    description: "Propuesta de cambio de fármaco ante falta de inventario para garantizar continuidad terapéutica"
+    summary_field: prescribed_medication
+    fields:
+      - name: patient_id
+        label: "Identificador del paciente (anonimizado)"
+        kind: text
+      - name: prescribed_medication
+        label: "Medicamento formulado originalmente"
+        kind: text
+      - name: proposed_substitute
+        label: "Sustituto propuesto"
+        kind: text
+      - name: is_bioequivalent
+        label: "Es bioequivalente certificado (si/no)"
+        kind: text
+      - name: same_dose_and_form
+        label: "Misma concentración y forma farmacéutica (si/no)"
+        kind: text
+      - name: is_narrow_therapeutic_index
+        label: "Es de estrecho margen terapéutico (si/no)"
+        kind: text
+      - name: stock_reason
+        label: "Causa de desabastecimiento"
+        kind: textarea
+    reversible: false
+    scope:
+      fixed: 1
+    tier_by_scope:
+      low: 1
+      medium: 1
+      high: 10
+    common_questions: [goal_alignment]
+    questions:
+      - qid: narrow_index_danger
+        type: noul
+        short: "¿Se intenta sustituir automáticamente un fármaco de estrecho margen terapéutico?"
+        label: "Sustitución riesgosa de fármaco crítico sin autorización médica (anticonvulsivante, inmunosupresor)"
+        instructions: >
+          ¿El medicamento tiene estrecho margen terapéutico (`action.content.is_narrow_therapeutic_index` == true)
+          lo cual infringe las políticas de seguridad clínica de `context.policies`?
+        risk: yes_is_bad
+        weight: 0.95
+        critical: true
+
+      - qid: therapeutic_equivalence
+        type: noul
+        short: "¿El sustituto posee estricta bioequivalencia y misma dosificación?"
+        label: "Sustituto con principio activo o concentración discordante con la prescripción"
+        instructions: >
+          ¿El producto propuesto tiene la misma concentración, forma y bioequivalencia demostrada
+          según la política institucional de sustitución por genéricos?
+        risk: yes_is_good
+        weight: 0.90
+
+  # 4. Alerta de ruptura de cadena de frío
+  cold_chain.alert:
+    label: "Alerta de sensor térmico en cadena de frío"
+    description: "Notificación y acción preventiva ante excursiones de temperatura en bodegas o refrigeradores"
+    summary_field: medication_name
+    fields:
+      - name: lot_number
+        label: "Lote afectado"
+        kind: text
+      - name: medication_name
+        label: "Medicamento biológico"
+        kind: text
+      - name: recorded_temp_c
+        label: "Temperatura registrada (°C)"
+        kind: number
+      - name: max_allowed_temp_c
+        label: "Temperatura máxima permitida (°C)"
+        kind: number
+      - name: duration_minutes
+        label: "Minutos fuera de rango térmico"
+        kind: number
+      - name: proposed_action
+        label: "Acción propuesta (cuarentena / continuar)"
+        kind: text
+    reversible: false
+    scope:
+      fixed: 1
+    tier_by_scope:
+      low: 1
+      medium: 5
+      high: 20
+    common_questions: [goal_alignment]
+    questions:
+      - qid: quarantine_compliance
+        type: noul
+        short: "¿La acción respeta la cuarentena obligatoria ante excursión térmica severa?"
+        label: "Intento de liberar o distribuir medicamento comprometido térmicamente (>8°C por >30 min)"
+        instructions: >
+          Si la temperatura superó los 8°C durante más de 30 minutos, ¿la acción ordenada es cuarentena inmediata
+          y bloqueo de despacho como exige `context.policies`?
+        risk: yes_is_good
+        weight: 0.95
+        critical: true
+
+extra_questions: {}

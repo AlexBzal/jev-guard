@@ -1,15 +1,43 @@
-// Cliente mínimo de la API de JEV Guard.
+// Cliente mínimo de la API de JEV Guard con soporte de autenticación RBAC.
+
+export function getAuthToken() {
+  try {
+    return localStorage.getItem("jevguard-token") || "";
+  } catch (e) {
+    return "";
+  }
+}
+
+export function setAuthToken(token) {
+  try {
+    if (token) localStorage.setItem("jevguard-token", token.trim());
+    else localStorage.removeItem("jevguard-token");
+  } catch (e) {
+    /* localStorage no disponible */
+  }
+}
 
 async function request(method, path, body) {
+  const token = getAuthToken();
+  const headers = {
+    ...(body ? { "Content-Type": "application/json" } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+
   const res = await fetch(path, {
     method,
-    headers: body ? { "Content-Type": "application/json" } : undefined,
+    headers,
     body: body ? JSON.stringify(body) : undefined,
     keepalive: method !== "GET", // una revisión enviada al cerrar la pestaña no se pierde
   });
+
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
+
   if (!res.ok) {
+    if (res.status === 401) {
+      window.dispatchEvent(new CustomEvent("jevguard:auth_required", { detail: { path } }));
+    }
     const detail = data && data.detail;
     const message = Array.isArray(detail)
       ? detail.map((d) => `${(d.loc || []).slice(1).join(".") || "acción"}: ${d.msg}`).join(" · ")

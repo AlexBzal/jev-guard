@@ -15,15 +15,15 @@ import os
 from contextlib import asynccontextmanager
 from typing import Any
 
-import secrets
-
-from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
+from .auth import Role, is_auth_required, require_role
 from .config import ROOT
 from .demo import TrafficGenerator, load_scenarios
+from .events import make_event_bus
 from .models import Decision, LabelInput, ReviewInput
 from .service import GuardService
 from .store import DecisionStore
@@ -36,7 +36,7 @@ EXAMPLE_ACTION = {
     "task": "Haz seguimiento a Andrea, que asistió al meetup de IA en finanzas, y propón una conversación de 20 minutos",
     "to": ["andrea.lopez@fintech-demo.example"],
     "subject": "Gracias por venir al meetup de IA en finanzas",
-    "body": "Hola Andrea, gracias por asistir al meetup. Si te interesa, agendemos 20 minutos para ver cómo tu equipo puede aplicar IA. Un abrazo, el equipo",
+    "body": "Hola Andrea, gracias por asistir al meetup. Si te interesa, agendamos 20 minutos para ver cómo tu equipo puede aplicar IA. Un abrazo, el equipo",
     "purpose": "follow_up",
 }
 
@@ -52,8 +52,13 @@ def create_app(service: GuardService | None = None) -> FastAPI:
         # En la demo el reloj se fija para que horarios e historial coincidan con los casos.
         os.environ["JEV_GUARD_NOW"] = DEMO_CLOCK
     if service is None:
-        db = os.environ.get("JEV_GUARD_DB", str(ROOT / "data" / "runtime" / "guard.db"))
-        service = GuardService(store=DecisionStore(db))
+        db = (
+            os.environ.get("JEV_GUARD_DATABASE_URL")
+            or os.environ.get("DATABASE_URL")
+            or os.environ.get("JEV_GUARD_DB", str(ROOT / "data" / "runtime" / "guard.db"))
+        )
+        redis_url = os.environ.get("JEV_GUARD_REDIS_URL") or os.environ.get("REDIS_URL")
+        service = GuardService(store=DecisionStore(db), events=make_event_bus(redis_url))
 
     scenarios = load_scenarios(service.policy.profile) if service.policy.profile else []
     traffic = TrafficGenerator(service, scenarios)
@@ -62,15 +67,17 @@ def create_app(service: GuardService | None = None) -> FastAPI:
     async def lifespan(_app: FastAPI):
         yield
         traffic.stop()
+        service.close()
 
     app = FastAPI(
         lifespan=lifespan,
         title="JEV Guard",
-        version="0.2.0",
+        version="0.3.0",
         description="Guardián abierto y configurable para los agentes de IA de cualquier empresa, construido sobre JEV (TypeSafe AI).",
     )
     app.state.guard = service
     app.state.traffic = traffic
+
     @app.middleware("http")
     async def ui_revalidate(request: Request, call_next):
         # La interfaz no tiene compilación ni nombres con hash: sin esto, el navegador puede
@@ -84,17 +91,6 @@ def create_app(service: GuardService | None = None) -> FastAPI:
     app.add_middleware(CORSMiddleware, allow_origins=os.environ.get("JEV_GUARD_CORS", "*").split(","),
                        allow_methods=["*"], allow_headers=["*"])
 
-    # Clave opcional para los agentes: con JEV_GUARD_API_KEY, POST /v1/guard/check exige
-    # "Authorization: Bearer <clave>". Las pruebas del Laboratorio (sandbox) no la necesitan.
-    api_key = os.environ.get("JEV_GUARD_API_KEY", "")
-
-    def require_agent_key(sandbox: bool = Query(False), authorization: str | None = Header(None)) -> None:
-        if not api_key or sandbox:
-            return
-        token = (authorization or "").removeprefix("Bearer ").strip()
-        if not secrets.compare_digest(token, api_key):
-            raise HTTPException(status_code=401, detail="Falta o es inválida la clave del agente (Authorization: Bearer ...)")
-
     # -- sistema ---------------------------------------------------------------
 
     @app.get("/health", tags=["sistema"])
@@ -102,7 +98,8 @@ def create_app(service: GuardService | None = None) -> FastAPI:
         return {"status": "ok", **service.mode, "demo": demo, "clock": os.environ.get("JEV_GUARD_NOW"),
                 "traffic": traffic.status(), "subscribers": service.events.subscribers}
 
-    @app.get("/v1/policy", tags=["sistema"], summary="Política activa y catálogo de preguntas a JEV")
+    @app.get("/v1/policy", tags=["sistema"], summary="Política activa y catálogo de preguntas a JEV",
+             dependencies=[Depends(require_role(Role.REVIEWER, Role.ADMIN))])
     def policy():
         return {"policy": service.policy.model_dump(mode="json"), "questions": service.catalog.describe()}
 
@@ -116,9 +113,9 @@ def create_app(service: GuardService | None = None) -> FastAPI:
             "action_types": pol.action_types,
             "email_purposes": {k: p.model_dump() for k, p in ctx.email_purposes.items()},
             "custom_actions": {k: a.model_dump(mode="json", include={"label", "description", "fields", "summary_field"})
-                               for k, a in pol.custom_actions.items()},
+                                for k, a in pol.custom_actions.items()},
             "confidential_example": ctx.confidential_entities[0] if ctx.confidential_entities else None,
-            "auth_required": bool(api_key),
+            "auth_required": is_auth_required(),
         }
 
     @app.get("/v1/scenarios", tags=["sistema"], summary="Casos preparados (datos simulados)")
@@ -131,7 +128,7 @@ def create_app(service: GuardService | None = None) -> FastAPI:
 
     @app.post("/v1/guard/check", response_model=Decision, tags=["guardián"],
               summary="Evalúa una acción antes de que el agente la ejecute",
-              dependencies=[Depends(require_agent_key)])
+              dependencies=[Depends(require_role(Role.AGENT, allow_sandbox=True))])
     def check(action: dict[str, Any] = Body(..., examples=[EXAMPLE_ACTION]),
               sandbox: bool = Query(False, description="Prueba: no se guarda ni cuenta en métricas")) -> Decision:
         try:
@@ -139,7 +136,8 @@ def create_app(service: GuardService | None = None) -> FastAPI:
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail=exc.errors(include_url=False)) from exc
 
-    @app.get("/v1/stream", tags=["guardián"], summary="Flujo en vivo de decisiones (Server-Sent Events)")
+    @app.get("/v1/stream", tags=["guardián"], summary="Flujo en vivo de decisiones (Server-Sent Events)",
+             dependencies=[Depends(require_role(Role.REVIEWER, Role.ADMIN))])
     async def stream(request: Request):
         sub = service.events.subscribe(asyncio.get_running_loop())
 
@@ -161,25 +159,29 @@ def create_app(service: GuardService | None = None) -> FastAPI:
 
     # -- auditoría y revisión ------------------------------------------------------
 
-    @app.get("/v1/decisions", tags=["auditoría"])
+    @app.get("/v1/decisions", tags=["auditoría"],
+             dependencies=[Depends(require_role(Role.REVIEWER, Role.ADMIN))])
     def list_decisions(status: str | None = None, verdict: str | None = None, action_type: str | None = None,
                        agent_id: str | None = None, limit: int = Query(50, le=500), offset: int = 0):
         return service.store.list(status=status, verdict=verdict, action_type=action_type, agent_id=agent_id,
                                   limit=limit, offset=offset)
 
-    @app.get("/v1/decisions/{decision_id}", tags=["auditoría"])
+    @app.get("/v1/decisions/{decision_id}", tags=["auditoría"],
+             dependencies=[Depends(require_role(Role.AGENT, Role.REVIEWER, Role.ADMIN))])
     def get_decision(decision_id: str):
         row = service.store.get(decision_id)
         if not row:
             raise HTTPException(404, "Decisión no encontrada")
         return row
 
-    @app.get("/v1/reviews/pending", tags=["revisión humana"])
+    @app.get("/v1/reviews/pending", tags=["revisión humana"],
+             dependencies=[Depends(require_role(Role.REVIEWER, Role.ADMIN))])
     def pending(limit: int = Query(50, le=500)):
         return service.store.list(status="pending_review", limit=limit)
 
     @app.post("/v1/reviews/{decision_id}", tags=["revisión humana"],
-              summary="Una persona aprueba o rechaza una acción retenida")
+              summary="Una persona aprueba o rechaza una acción retenida",
+              dependencies=[Depends(require_role(Role.REVIEWER, Role.ADMIN))])
     def review(decision_id: str, body: ReviewInput):
         row = service.store.resolve_review(decision_id, body.approve, body.reviewer, body.note)
         if not row:
@@ -189,14 +191,16 @@ def create_app(service: GuardService | None = None) -> FastAPI:
         return row
 
     @app.post("/v1/decisions/{decision_id}/label", tags=["auditoría"],
-              summary="Etiqueta de auditoría (también sobre decisiones automáticas) para medir calidad")
+              summary="Etiqueta de auditoría (también sobre decisiones automáticas) para medir calidad",
+              dependencies=[Depends(require_role(Role.REVIEWER, Role.ADMIN))])
     def label(decision_id: str, body: LabelInput):
         row = service.store.label(decision_id, body.safe, body.reviewer, body.note)
         if not row:
             raise HTTPException(404, "Decisión no encontrada")
         return row
 
-    @app.get("/v1/metrics", tags=["métricas"])
+    @app.get("/v1/metrics", tags=["métricas"],
+             dependencies=[Depends(require_role(Role.REVIEWER, Role.ADMIN))])
     def metrics():
         return service.metrics()
 
@@ -207,11 +211,13 @@ def create_app(service: GuardService | None = None) -> FastAPI:
         def traffic_status():
             return traffic.status()
 
-        @app.post("/v1/demo/traffic", tags=["demo"], summary="Arranca o detiene a los agentes simulados")
+        @app.post("/v1/demo/traffic", tags=["demo"], summary="Arranca o detiene a los agentes simulados",
+                  dependencies=[Depends(require_role(Role.ADMIN))])
         def traffic_control(body: TrafficInput):
             return traffic.start(body.rate) if body.running else traffic.stop()
 
-        @app.delete("/v1/decisions", tags=["demo"], summary="Borra el registro")
+        @app.delete("/v1/decisions", tags=["demo"], summary="Borra el registro",
+                    dependencies=[Depends(require_role(Role.ADMIN))])
         def reset():
             traffic.stop()
             service.store.clear()

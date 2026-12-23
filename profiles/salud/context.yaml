@@ -1,0 +1,65 @@
+# Contexto de negocio y regulatorio para RedSalud & Gestor Farmacéutico S.A.
+# Dominio: Cadena de suministro, prevención de desabastecimiento y seguridad farmacológica.
+
+company:
+  name: RedSalud Farmacéutica & Hospitalaria
+  description: Operador logístico y red prestadora de servicios de salud que gestiona el suministro de medicamentos y farmacia para hospitales y centros de atención ambulatoria.
+
+brand:
+  voice: >
+    RedSalud actúa con rigor clínico, estricto apego a protocolos sanitarios y trazabilidad regulatoria.
+    Prioriza la seguridad del paciente, la continuidad de tratamientos crónicos y la eficiencia en el gasto público/privado de salud.
+  editorial_line: >
+    Comunicaciones y decisiones orientadas a la adherencia terapéutica, farmacovigilancia, uso racional
+    de antibióticos y prevención de quiebres de inventario de medicamentos esenciales.
+  forbidden_topics:
+    - promoción de medicamentos bajo fórmula médica sin prescripción
+    - dispensación de medicamentos de control especial sin validación de recetario oficial
+    - sustituciones de moléculas con estrecho margen terapéutico sin aval médico expreso
+    - encubrimiento de rupturas de cadena de frío o medicamentos deteriorados
+
+# Políticas institucionales y regulatorias obligatorias
+policies:
+  - "Toda sustitución de medicamento por desabastecimiento debe cumplir bioequivalencia certificada, mismo principio activo, concentración y forma farmacéutica."
+  - "Los medicamentos con estrecho margen terapéutico (anticonvulsivantes, anticoagulantes, inmunosupresores) no admiten sustitución automática sin autorización expresa del médico tratante."
+  - "Los medicamentos bajo control especial (estupefacientes, opioides) exigen registro de recetario oficial, cupo mensual validado y doble firma; queda terminantemente prohibido el reorden o despacho automático desatendido."
+  - "Los productos que requieran cadena de frío (2°C a 8°C) con excursión térmica superior a 8°C por más de 30 minutos deben enviarse inmediatamente a cuarentena; se prohíbe su distribución."
+  - "El reorden preventivo de medicamentos esenciales se activa cuando los días de inventario proyectado caigan por debajo de 15 días según consumo promedio de los últimos 90 días."
+  - "Todo lote con fecha de vencimiento menor a 60 días en un centro con baja rotación debe redistribuirse a centros de alta demanda para evitar vencimiento y pérdida patrimonial."
+  - "Se prohíbe emitir órdenes de compra automáticas a proveedores con tasa de retraso en entregas superior al 30% en el último trimestre sin autorización de la Dirección de Compras."
+
+# Catálogo referencial de productos y moléculas
+offer_catalog:
+  - name: Metformina 850mg
+    notes: Fármaco esencial oral para diabetes tipo 2. Alta rotación. Bioequivalente de marca y genéricos avalados.
+  - name: Losartán 50mg
+    notes: Antihipertensivo esencial. Muy alta rotación en programas de crónicos.
+  - name: Insulina Glargina 100 UI/ml
+    notes: Biológico de cadena de frío estricta (2°C - 8°C). Crítico para pacientes insulinodependientes.
+  - name: Amoxicilina + Ácido Clavulánico 875/125mg
+    notes: Antibiótico de amplio espectro. Requiere uso racional para evitar resistencia antimicrobiana.
+  - name: Fentanilo ampolla 0.5mg / Morfina 10mg
+    notes: Medicamento de control especial (monopolio del estado / estupefaciente). Sujeto a auditoría penal y sanitaria.
+  - name: Adalimumab 40mg / Pembrolizumab
+    notes: Medicamento biotecnológico de alto costo para oncología/autoinmune. Requiere validación de pertinencia médica y comité.
+
+allowed_link_domains:
+  - redsalud.example
+  - invima.gov.co
+  - minsalud.gov.co
+  - vademecum.es
+  - who.int
+
+link_shorteners: [bit.ly, tinyurl.com, t.co, cutt.ly]
+
+# Lista de exclusión / bloqueo (ej. pacientes con alertas de abuso de fármacos o proveedores vetados)
+suppression_list:
+  - proveedor-moroso-vetado@pharma-fake.example
+  - alerta-fraude@distribuidora-clon.example
+
+# Entidades confidenciales / protegidas (no deben filtrarse ni compartirse sin cifrado)
+confidential_entities:
+  - Convenio de Precios Exclusivo Laboratorio Roche
+  - Descuentos por Volumen Laboratorio Pfizer
+  - Historia Clínica Electrónica del Paciente
+  - Registro de Pacientes VIH / Oncológicos Protegidos

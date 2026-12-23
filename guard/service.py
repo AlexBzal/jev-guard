@@ -33,7 +33,7 @@ from .models import (
     Verdict,
     parse_action,
 )
-from .events import EventBus
+from .events import EventBus, make_event_bus
 from .policy import Intent, PolicyEngine, PolicyOutcome, read_signals, rule_reasons
 from .questions import QuestionCatalog, questions_payload
 from .store import DecisionStore
@@ -91,7 +91,8 @@ def describe(action, policy=None) -> str:
 class GuardService:
     def __init__(self, policy: Policy | None = None, context: BusinessContext | None = None,
                  backend: JevBackend | None = None, store: DecisionStore | None = None,
-                 second_opinion: SecondOpinion | None | bool = None):
+                 second_opinion: SecondOpinion | None | bool = None,
+                 events: EventBus | None = None):
         self.policy = policy or default_policy()
         self.context = context or default_context()
         self.facts = FactEngine(self.policy, self.context)
@@ -102,7 +103,13 @@ class GuardService:
         if second_opinion is None:
             second_opinion = SecondOpinion(self.policy.llm) if llm_available(self.policy.llm) else False
         self.llm: SecondOpinion | None = second_opinion or None
-        self.events = EventBus()
+        self.events = events or make_event_bus()
+
+    def close(self) -> None:
+        if hasattr(self.events, 'close'):
+            self.events.close()
+        if hasattr(self.store, 'close'):
+            self.store.close()
 
     # -- API pública ---------------------------------------------------------
 
