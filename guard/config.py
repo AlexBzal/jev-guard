@@ -38,7 +38,8 @@ class TierPolicy(BaseModel):
 
 class JevConfig(BaseModel):
     model: str = "jev-latest"
-    timeout_s: float = 1.5
+    timeout_s: float = 1.5        # por intento
+    total_timeout_s: float = 3.0  # todos los intentos juntos; menor que el límite del SDK (5 s)
     price_per_million_input: float = 0.042
     max_context_tokens: int = 32000
 

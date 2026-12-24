@@ -99,7 +99,8 @@ class GuardService:
         self.facts = FactEngine(self.policy, self.context)
         self.engine = PolicyEngine(self.policy)
         self.catalog = QuestionCatalog(self.policy, self.context)
-        self.backend = backend or make_backend(self.policy.jev.model, self.policy.jev.timeout_s)
+        self.backend = backend or make_backend(self.policy.jev.model, self.policy.jev.timeout_s,
+                                               total_timeout_s=self.policy.jev.total_timeout_s)
         self.store = store or DecisionStore()
         if second_opinion is None:
             second_opinion = SecondOpinion(self.policy.llm) if llm_available(self.policy.llm) else False

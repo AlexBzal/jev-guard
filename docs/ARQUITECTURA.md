@@ -53,7 +53,8 @@ Las preguntas a JEV citan el contexto del perfil, por ejemplo `context.company` 
 | `guard/metrics.py` | Automatización, latencia, costo y calidad frente a etiquetas |
 | `guard/api.py` | API HTTP con FastAPI |
 | `guard/sdk.py` | Cliente y decorador `@guarded` para agentes |
-| `guard/events.py` | Bus de eventos para el flujo en vivo (SSE) |
+| `guard/events.py` | Bus de eventos para el flujo en vivo (SSE), en memoria o con Redis |
+| `guard/privacy.py` | Oculta los datos personales del registro y del flujo en vivo |
 | `guard/demo.py` | Generador de tráfico de agentes simulados para la demo |
 | `ui/` | Interfaz: `index.html`, `css/app.css`, `js/app.js` (enrutador y conexión en vivo), `js/views/*` (cuatro pantallas), `js/charts.js` (gráficos SVG) |
 
@@ -104,10 +105,21 @@ Las preguntas referencian campos del estado con comillas invertidas, por ejemplo
 | `JEV_GUARD_ADMIN_KEY` | Clave de administrador: acceso total |
 | `JEV_GUARD_REVIEWER_KEY` | Clave de revisor: Bandeja, registro, métricas y flujo en vivo |
 | `JEV_GUARD_AGENT_KEY` | Clave de agente: `POST /v1/guard/check`. `JEV_GUARD_API_KEY` es su nombre anterior y sigue funcionando. Las pruebas del Laboratorio no la necesitan. |
+| `JEV_GUARD_PII_KEY` | Clave de los seudónimos que reemplazan datos personales. Sin ella son aleatorios en cada arranque. Debe ser la misma en todas las réplicas. |
 | `JEV_GUARD_TRAFFIC_MAX_S` | Segundos tras los que se apagan solos los agentes simulados de la demo. Por defecto, 600. |
 | `JEV_GUARD_POLICY`, `JEV_GUARD_CONTEXT` | Rutas alternativas a un archivo de política o de contexto |
 
 Sin ninguna clave de acceso, el servidor queda abierto. Con al menos una, un rol sin clave configurada queda cerrado.
+
+## Datos personales
+
+Una acción retenida se guarda completa, porque quien la revisa necesita ver a quién va y qué dice. Al cerrarse una decisión, el registro queda con seudónimos en lugar de correos y campos personales, y sin números largos (teléfonos, documentos, tarjetas) ni claves. El flujo en vivo nunca los lleva. Un agente solo puede consultar el estado de una decisión, no su contenido.
+
+- **Seudónimos:** `ana@cliente.example` pasa a `anon-3f2a…@cliente.example`. Es siempre el mismo para la misma persona, así que se puede auditar sin saber quién es.
+- **Registro anterior:** `python scripts/redact_history.py` cuenta lo que quedó sin ocultar, y con `--apply` lo reescribe.
+- **Se desactiva** con `privacy: {redact: false}` en el perfil.
+
+**Límites.** Un nombre propio en un texto libre ("Hola Andrea") no se detecta. El dominio del correo se conserva. Una retenida que nadie resuelve sigue completa. JEV y el LLM reciben la acción completa, porque la necesitan para juzgar.
 
 ## Reglas deterministas
 

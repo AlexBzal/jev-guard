@@ -24,6 +24,8 @@ services:
         value: "600"
       - key: TYPESAFE_API_KEY        # opcional: si se completa, usa JEV real en vez del simulador
         sync: false
+      - key: JEV_GUARD_PII_KEY       # seudónimos de los datos personales en el registro
+        generateValue: true
       # Claves de acceso, opcionales. Sin ninguna, todo queda abierto. Con al menos una, todo exige clave:
       # si defines la de agentes, define también la de administrador o nadie podrá usar la Bandeja.
       - key: JEV_GUARD_ADMIN_KEY     # acceso total: Bandeja, métricas y controles de la demo

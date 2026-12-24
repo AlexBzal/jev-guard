@@ -68,7 +68,7 @@ custom_actions:
     label: Reembolso
     summary_field: customer
     fields:
-      - {name: customer, label: Cliente}
+      - {name: customer, label: Cliente, pii: true}   # dato personal: no queda en el registro
       - {name: amount, label: Monto, kind: number}
       - {name: reason, label: Motivo, kind: textarea}
       - {name: message, label: Mensaje al cliente, kind: textarea}

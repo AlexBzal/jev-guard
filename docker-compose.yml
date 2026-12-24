@@ -7,10 +7,10 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-jevguard}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jevguard_secret}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
       POSTGRES_DB: ${POSTGRES_DB:-jevguard}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"  # solo desde esta máquina
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -24,7 +24,7 @@ services:
     container_name: jev-guard-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"  # solo desde esta máquina: Redis no tiene contraseña
     volumes:
       - redisdata:/data
     healthcheck:
@@ -48,11 +48,12 @@ services:
       - "8000:8000"
     environment:
       - JEV_GUARD_PROFILE=${JEV_GUARD_PROFILE:-demo}
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-jevguard}:${POSTGRES_PASSWORD:-jevguard_secret}@postgres:5432/${POSTGRES_DB:-jevguard}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-jevguard}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-jevguard}
       - REDIS_URL=redis://redis:6379/0
       - JEV_GUARD_ADMIN_KEY=${JEV_GUARD_ADMIN_KEY:-}
       - JEV_GUARD_REVIEWER_KEY=${JEV_GUARD_REVIEWER_KEY:-}
       - JEV_GUARD_AGENT_KEY=${JEV_GUARD_AGENT_KEY:-}
+      - JEV_GUARD_PII_KEY=${JEV_GUARD_PII_KEY:-}
       - TYPESAFE_API_KEY=${TYPESAFE_API_KEY:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - JEV_GUARD_DEMO=${JEV_GUARD_DEMO:-0}

@@ -47,6 +47,7 @@ class GuardClient:
 
     def __init__(self, base_url: str = "http://127.0.0.1:8000", timeout_s: float = 5.0,
                  api_key: str | None = None, client: httpx.Client | None = None):
+        self.timeout_s = timeout_s
         self.api_key = api_key or os.environ.get("JEV_GUARD_AGENT_KEY") or os.environ.get("JEV_GUARD_API_KEY")
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         self._http = client or httpx.Client(base_url=base_url, timeout=timeout_s, headers=headers)

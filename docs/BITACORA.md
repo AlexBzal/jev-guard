@@ -199,3 +199,12 @@ Una revisión del commit que agregó roles, Postgres, Redis, reintentos y el per
 3. **Bandeja abierta con solo la clave de agente.** Un rol sin clave configurada quedaba abierto. Ahora, con al menos una clave definida, queda cerrado. **Cambio de comportamiento:** quien use solo `JEV_GUARD_API_KEY` debe definir también `JEV_GUARD_ADMIN_KEY` o `JEV_GUARD_REVIEWER_KEY` para entrar a la Bandeja.
 
 Los topes del perfil `salud` son un punto de partida y no salen de datos reales.
+
+### Pendientes de la revisión
+
+1. **Datos personales.** Había una función para ocultarlos que nadie llamaba, y usarla al guardar habría dejado a quien revisa sin ver los destinatarios. Ahora se ocultan al cerrar la decisión, también en resúmenes, razones y eventos (`guard/privacy.py`). Las claves secretas que una regla frenaba también quedaban en el registro.
+2. **Redis.** El listener terminaba en el primer corte. Ahora se vuelve a suscribir. Probado con un Redis real: conexión cortada, servidor reiniciado y servidor congelado.
+3. **JEV caído.** Los reintentos sumaban 4,6 s frente a los 5 s del SDK. Ahora comparten un límite de 3 s (`jev.total_timeout_s`).
+4. **Errores 500** con un token con `ñ` y con números como `"35%"` en el simulador.
+5. **"0 días de stock"** se leía como 99. Un número que no se entiende produce ahora duda, no un valor inventado.
+6. **docker-compose:** Postgres y Redis solo escuchan en la propia máquina, y la contraseña de Postgres es obligatoria.

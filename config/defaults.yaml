@@ -56,7 +56,8 @@ uncertain_min_weight: 0.5
 
 jev:
   model: jev-latest
-  timeout_s: 1.5
+  timeout_s: 1.5                   # por intento
+  total_timeout_s: 3.0             # todos los reintentos juntos: el SDK de los agentes espera 5 s
   price_per_million_input: 0.042   # USD, la salida es gratis
   max_context_tokens: 32000
 
