@@ -34,6 +34,7 @@ from .models import (
     parse_action,
 )
 from .events import EventBus, make_event_bus
+from .privacy import Redactor
 from .policy import Intent, PolicyEngine, PolicyOutcome, read_signals, rule_reasons
 from .questions import QuestionCatalog, questions_payload
 from .store import DecisionStore
@@ -104,6 +105,7 @@ class GuardService:
             second_opinion = SecondOpinion(self.policy.llm) if llm_available(self.policy.llm) else False
         self.llm: SecondOpinion | None = second_opinion or None
         self.events = events or make_event_bus()
+        self.redactor = Redactor() if self.policy.privacy.redact else None
 
     def close(self) -> None:
         if hasattr(self.events, 'close'):
@@ -152,10 +154,31 @@ class GuardService:
         decision.summary = describe(action, self.policy)
         decision.sandbox = not persist
         if persist:
-            self.store.save(decision, action.model_dump(mode="json"))
-            self.events.publish({"type": "decision", "source": source,
-                                 "decision": decision.model_dump(mode="json")})
+            clear = action.model_dump(mode="json")
+            safe_decision, safe_action = self.redact(decision.model_dump(mode="json"), clear)
+            if decision.status == "pending_review":
+                self.store.save(decision, clear)  # la persona que revisa necesita ver los datos
+            else:
+                self.store.save(Decision.model_validate(safe_decision), safe_action)
+            self.events.publish({"type": "decision", "source": source, "decision": safe_decision})
         return decision
+
+    def redact(self, decision: dict[str, Any], action: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        """La decisión y la acción como deben quedar en el registro, sin datos personales."""
+        if self.redactor is None:
+            return decision, action
+        spec = self.policy.custom_actions.get(action.get("action_type", ""))
+        safe_action, personal = self.redactor.action(action, [f.name for f in spec.fields if f.pii] if spec else [])
+        safe_decision = self.redactor.walk(decision, personal)
+        # El resumen recorta textos: se rehace para que no quede un dato a medias.
+        safe_decision.update(summary=describe(parse_action(safe_action), self.policy), redacted=True)
+        return safe_decision, safe_action
+
+    def resolve_review(self, decision_id: str, approve: bool, reviewer: str, note: str = "") -> dict[str, Any] | None:
+        """Una persona aprueba o rechaza una retenida; al cerrarse se ocultan sus datos personales."""
+        if self.redactor:
+            note = self.redactor.text(note)
+        return self.store.resolve_review(decision_id, approve, reviewer, note, self.redact if self.redactor else None)
 
     def metrics(self) -> dict[str, Any]:
         return compute_metrics(self.store.all_rows(), self.policy)

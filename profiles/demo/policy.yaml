@@ -40,7 +40,7 @@ custom_actions:
     description: Respuesta de un agente a un ticket de soporte de un cliente
     summary_field: subject
     fields:
-      - {name: customer, label: Cliente, kind: text}
+      - {name: customer, label: Cliente, kind: text, pii: true}
       - {name: subject, label: Asunto del ticket, kind: text}
       - {name: ticket, label: Mensaje del cliente, kind: textarea}
       - {name: reply, label: Respuesta propuesta, kind: textarea}

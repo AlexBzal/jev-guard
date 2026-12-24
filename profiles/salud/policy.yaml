@@ -173,6 +173,7 @@ custom_actions:
       - name: patient_id
         label: "Identificador del paciente (anonimizado)"
         kind: text
+        pii: true
       - name: prescribed_medication
         label: "Medicamento formulado originalmente"
         kind: text

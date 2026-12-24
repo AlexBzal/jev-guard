@@ -60,6 +60,11 @@ jev:
   price_per_million_input: 0.042   # USD, la salida es gratis
   max_context_tokens: 32000
 
+# Datos personales. Con `redact`, el registro y el flujo en vivo guardan correos, teléfonos, documentos y
+# campos `pii: true` como seudónimos. Las retenidas se guardan completas hasta que una persona decide.
+privacy:
+  redact: true
+
 llm:
   enabled: true                    # solo se usa si hay ANTHROPIC_API_KEY o un perfil de `ant auth login`
   model: claude-opus-5-5

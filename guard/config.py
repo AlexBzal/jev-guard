@@ -53,6 +53,10 @@ class LlmConfig(BaseModel):
     est_output_tokens: int = 200
 
 
+class PrivacyConfig(BaseModel):
+    redact: bool = True
+
+
 class Limits(BaseModel):
     email_send_max_recipients: int = 50
     frequency_cap_7d: int = 3
@@ -111,6 +115,7 @@ class FieldSpec(BaseModel):
     name: str
     label: str = ""
     kind: Literal["text", "textarea", "number", "list"] = "text"
+    pii: bool = False  # dato personal: no queda en el registro una vez cerrada la decisión
 
 
 class ScopeSpec(BaseModel):
@@ -160,6 +165,7 @@ class Policy(BaseModel):
     uncertain_min_weight: float = 0.5
     jev: JevConfig = Field(default_factory=JevConfig)
     llm: LlmConfig = Field(default_factory=LlmConfig)
+    privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     limits: Limits = Field(default_factory=Limits)
     protected_crm_fields: list[str] = Field(default_factory=list)
     platform_max_chars: dict[str, int] = Field(default_factory=dict)
