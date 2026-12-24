@@ -8,6 +8,7 @@ import pytest
 from guard.circuit import CircuitBreaker, CircuitBreakerOpenError, CircuitState
 from guard.jev import JevCircuitOpenError, JevError, TypeSafeJev
 from guard.models import Tier, Verdict
+from guard.sdk import GuardClient
 from guard.service import GuardService
 
 QUESTIONS = {"urgency": {"type": "noul"}}
@@ -144,3 +145,25 @@ def test_service_degrades_gracefully_when_circuit_open(policy, context):
     decision = service.check(email(), now=NOW)
     assert decision.verdict == Verdict.ALLOW
     assert any("jev_error" in r.code for r in decision.reasons)
+
+
+def test_retries_share_one_time_budget():
+    """El SDK de los agentes espera 5 s: con JEV mudo, los reintentos juntos no pueden acercarse a eso."""
+    given = []
+
+    def silent(request: httpx.Request):
+        given.append(request.extensions["timeout"]["read"])
+        time.sleep(given[-1])
+        raise httpx.ReadTimeout("mudo", request=request)
+
+    jev = TypeSafeJev(api_key="k", client=httpx.Client(transport=httpx.MockTransport(silent)), timeout_s=0.2,
+                      total_timeout_s=0.3, max_retries=3)
+    t0 = time.perf_counter()
+    with pytest.raises(JevError):
+        jev.evaluate({"x": 1}, QUESTIONS)
+    assert time.perf_counter() - t0 < 0.45
+    assert given[0] == pytest.approx(0.2, abs=0.02) and given[1] < 0.15
+
+
+def test_default_budget_leaves_room_for_the_sdk(policy):
+    assert policy.jev.total_timeout_s <= GuardClient().timeout_s - 1.5

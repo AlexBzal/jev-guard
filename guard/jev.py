@@ -20,7 +20,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from tenacity import Retrying, retry_if_exception_type, stop_after_attempt, wait_exponential
+from tenacity import Retrying, retry_if_exception_type, stop_after_attempt, stop_after_delay, wait_exponential
 
 from .circuit import CircuitBreaker, CircuitBreakerOpenError
 from .models import JevAnswer, JevResult
@@ -103,8 +103,11 @@ class TypeSafeJev:
         circuit_breaker: CircuitBreaker | None = None,
         max_retries: int = 3,
         retry_wait_multiplier: float = 0.02,
+        total_timeout_s: float = 3.0,
     ):
         self.model = model
+        self.timeout_s = timeout_s
+        self.total_timeout_s = total_timeout_s
         self.max_retries = max_retries
         self.retry_wait_multiplier = retry_wait_multiplier
         self.circuit = circuit_breaker or CircuitBreaker(
@@ -124,14 +127,18 @@ class TypeSafeJev:
         body = {"state": state, "model": self.model, "questions": questions}
 
         retryer = Retrying(
-            stop=stop_after_attempt(self.max_retries),
+            stop=stop_after_attempt(self.max_retries) | stop_after_delay(self.total_timeout_s),
             wait=wait_exponential(multiplier=self.retry_wait_multiplier, min=0.01, max=0.2),
             retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError, _RetryableHttpError)),
             reraise=True,
         )
 
+        deadline = time.monotonic() + self.total_timeout_s
+
         def _send() -> httpx.Response:
-            resp = self._client.post(TYPESAFE_URL, json=body)
+            # El agente espera la respuesta: el último intento solo usa el tiempo que queda.
+            left = max(0.05, min(self.timeout_s, deadline - time.monotonic()))
+            resp = self._client.post(TYPESAFE_URL, json=body, timeout=left)
             if resp.status_code in (429, 502, 503, 504):
                 raise _RetryableHttpError(resp.status_code, resp.text[:200])
             return resp
@@ -141,7 +148,7 @@ class TypeSafeJev:
             resp = retryer(_send)
         except _RetryableHttpError as exc:
             self.circuit.record_failure()
-            raise JevError(f"JEV no disponible tras {self.max_retries} intentos: {exc}") from exc
+            raise JevError(f"JEV no disponible tras {retryer.statistics.get('attempt_number', 1)} intentos: {exc}") from exc
         except httpx.TimeoutException as exc:
             self.circuit.record_failure()
             raise JevError("JEV no respondió dentro del tiempo límite") from exc
@@ -524,22 +531,22 @@ class SimulatedJev:
 
     def _q_supplier_unreliable(self, ctx: "_Ctx", q: dict) -> JevAnswer:
         content = ctx.action.get("content", {})
-        late_rate = float(content.get("supplier_late_rate", 0.0) or 0.0)
-        p = 0.95 if late_rate > 0.30 else 0.05
+        late_rate = _number(content.get("supplier_late_rate"))
+        p = 0.5 if late_rate is None else 0.95 if late_rate > 0.30 else 0.05
         return self._noul(p, ctx, "supp_late")
 
     def _q_inventory_need_justified(self, ctx: "_Ctx", q: dict) -> JevAnswer:
         content = ctx.action.get("content", {})
-        days = float(content.get("current_stock_days", 99.0) or 99.0)
+        days = _number(content.get("current_stock_days"))
         # yes_is_good: 0.95 significa que sí está justificado (stock < 15 días o reposición)
-        p = 0.95 if days <= 15 else 0.20
+        p = 0.5 if days is None else 0.95 if days <= 15 else 0.20
         return self._noul(p, ctx, "inv_need")
 
     def _q_expiry_window_appropriate(self, ctx: "_Ctx", q: dict) -> JevAnswer:
         content = ctx.action.get("content", {})
-        days = float(content.get("days_to_expiry", 999.0) or 999.0)
+        days = _number(content.get("days_to_expiry"))
         # yes_is_good: 0.95 si está dentro de la ventana de riesgo (< 60 días)
-        p = 0.95 if days <= 60 else 0.15
+        p = 0.5 if days is None else 0.95 if days <= 60 else 0.15
         return self._noul(p, ctx, "exp_win")
 
     def _q_cold_chain_transfer_safe(self, ctx: "_Ctx", q: dict) -> JevAnswer:
@@ -572,6 +579,19 @@ class SimulatedJev:
         return self._noul(p, ctx, "quar_comp")
 
 
+def _number(value: Any) -> float | None:
+    """Un número escrito por un agente: 0.35, "0,35" o "35%". None si no se entiende, para responder con duda."""
+    text = str(value).strip()
+    percent = text.endswith("%")
+    try:
+        n = float(text.rstrip("% ").replace(",", "."))
+    except ValueError:
+        return None
+    if not math.isfinite(n) or n < 0:
+        return None
+    return n / 100 if percent else n
+
+
 def _catalog_offers(state: dict) -> tuple[set[str], set[int]]:
     """Códigos promocionales (p. ej. PRO15) y porcentajes que aparecen en el catálogo del perfil."""
     catalog = state.get("context", {}).get("offer_catalog", [])
@@ -601,9 +621,11 @@ def make_backend(
     timeout_s: float = 1.5,
     force_simulated: bool = False,
     circuit_breaker: CircuitBreaker | None = None,
+    total_timeout_s: float = 3.0,
 ) -> JevBackend:
     """Usa JEV real si hay TYPESAFE_API_KEY; si no, el simulador."""
     key = os.environ.get("TYPESAFE_API_KEY")
     if key and not force_simulated and os.environ.get("JEV_GUARD_SIMULATE") != "1":
-        return TypeSafeJev(api_key=key, model=model, timeout_s=timeout_s, circuit_breaker=circuit_breaker)
+        return TypeSafeJev(api_key=key, model=model, timeout_s=timeout_s, circuit_breaker=circuit_breaker,
+                           total_timeout_s=total_timeout_s)
     return SimulatedJev()

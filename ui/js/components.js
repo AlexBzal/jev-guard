@@ -194,7 +194,7 @@ export function decisionDetail(row) {
       <span>Costo <b>${usd(d.cost_usd)}</b></span>
       <span>Modelo <b>${esc(d.jev_model || "—")}</b></span>
     </div></section>
-    ${action ? `<section><h3>Acción propuesta</h3>${actionPreview(action)}
+    ${action ? `<section><h3>Acción propuesta</h3>${d.redacted ? '<p class="micro muted">Los datos personales se ocultaron al guardar la decisión.</p>' : ""}${actionPreview(action)}
       <div class="row" style="margin-top:10px"><button class="btn" type="button" data-open-lab>${icon("flask")}Abrir en el laboratorio</button></div></section>` : ""}
     <section><h3>Datos</h3><pre>${esc(JSON.stringify({ facts: d.facts, decision_id: d.decision_id, created_at: d.created_at }, null, 2))}</pre></section>`;
 }

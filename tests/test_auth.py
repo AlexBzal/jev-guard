@@ -112,3 +112,10 @@ def test_only_reviewer_key_closes_the_check(service, monkeypatch):
     assert client.post("/v1/guard/check", json=email()).status_code == 403
     assert client.get("/v1/reviews/pending").status_code == 401
     assert client.get("/v1/reviews/pending", headers={"Authorization": "Bearer revisor-456"}).status_code == 200
+
+
+def test_non_ascii_token_is_rejected_not_an_error(service, monkeypatch):
+    monkeypatch.setenv("JEV_GUARD_ADMIN_KEY", "contraseña")
+    client = TestClient(create_app(service))
+    assert client.get("/v1/decisions", params={"token": "ñandú"}).status_code == 401
+    assert client.get("/v1/decisions", params={"token": "contraseña"}).status_code == 200

@@ -71,3 +71,15 @@ def test_out_of_range_orders_need_a_person(request, backend, content):
 def test_review_over_must_use_declared_fields():
     with pytest.raises(ValueError, match="review_over"):
         CustomActionSpec.model_validate({"label": "x", "fields": [{"name": "monto"}], "review_over": {"mnto": 10}})
+
+
+@pytest.mark.parametrize("rate, passes", [("35%", False), ("0,35", False), ("5%", True), ("alta", False), (None, False)])
+def test_simulator_reads_numbers_written_by_agents(salud, rate, passes):
+    verdict = salud.check(reorder(supplier_late_rate=rate), now=NOW).verdict
+    assert (verdict == Verdict.ALLOW) == passes
+
+
+def test_zero_days_of_stock_justifies_the_order(salud):
+    d = salud.check(reorder(current_stock_days=0), now=NOW)
+    assert d.verdict == Verdict.ALLOW
+    assert next(s for s in d.signals if s.qid == "inventory_need_justified").risk < 0.2

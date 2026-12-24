@@ -167,11 +167,14 @@ def create_app(service: GuardService | None = None) -> FastAPI:
                                   limit=limit, offset=offset)
 
     @app.get("/v1/decisions/{decision_id}", tags=["auditoría"],
-             dependencies=[Depends(require_role(Role.AGENT, Role.REVIEWER, Role.ADMIN))])
-    def get_decision(decision_id: str):
+             summary="Detalle de una decisión. Un agente solo recibe el estado, no el contenido")
+    def get_decision(decision_id: str,
+                     role: Role | None = Depends(require_role(Role.AGENT, Role.REVIEWER, Role.ADMIN))):
         row = service.store.get(decision_id)
         if not row:
             raise HTTPException(404, "Decisión no encontrada")
+        if role == Role.AGENT:
+            return {k: row[k] for k in ("decision_id", "status", "verdict", "final_verdict")}
         return row
 
     @app.get("/v1/reviews/pending", tags=["revisión humana"],
@@ -183,7 +186,7 @@ def create_app(service: GuardService | None = None) -> FastAPI:
               summary="Una persona aprueba o rechaza una acción retenida",
               dependencies=[Depends(require_role(Role.REVIEWER, Role.ADMIN))])
     def review(decision_id: str, body: ReviewInput):
-        row = service.store.resolve_review(decision_id, body.approve, body.reviewer, body.note)
+        row = service.resolve_review(decision_id, body.approve, body.reviewer, body.note)
         if not row:
             raise HTTPException(404, "No hay una revisión pendiente con ese id")
         service.events.publish({"type": "review", "decision_id": decision_id,
@@ -194,7 +197,8 @@ def create_app(service: GuardService | None = None) -> FastAPI:
               summary="Etiqueta de auditoría (también sobre decisiones automáticas) para medir calidad",
               dependencies=[Depends(require_role(Role.REVIEWER, Role.ADMIN))])
     def label(decision_id: str, body: LabelInput):
-        row = service.store.label(decision_id, body.safe, body.reviewer, body.note)
+        note = service.redactor.text(body.note) if service.redactor else body.note
+        row = service.store.label(decision_id, body.safe, body.reviewer, note)
         if not row:
             raise HTTPException(404, "Decisión no encontrada")
         return row

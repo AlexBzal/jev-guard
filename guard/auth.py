@@ -91,7 +91,8 @@ def authenticate_token(token: str | None) -> Role | None:
 
     configured = get_configured_keys()
     for role, key in configured.items():
-        if secrets.compare_digest(token, key):
+        # En bytes: compare_digest rechaza textos con caracteres fuera de ASCII, como una ñ.
+        if secrets.compare_digest(token.encode(), key.encode()):
             return role
     return None
 

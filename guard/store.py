@@ -9,47 +9,16 @@ import logging
 import os
 import sqlite3
 import threading
-import copy
-import hashlib
-import hmac
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from .models import Decision
 
+# (decisión, acción) -> (decisión, acción) sin datos personales
+Redact = Callable[[dict[str, Any], dict[str, Any]], tuple[dict[str, Any], dict[str, Any]]]
+
 log = logging.getLogger(__name__)
-
-# Helper to hash PII values deterministically using a secret key.
-def _hash_pii(value: str) -> str:
-    """Return an HMAC‑SHA256 hex digest of *value*.
-    Uses the secret key from ``PII_HASH_KEY`` env var; falls back to a constant
-    development key so tests run without external configuration.
-    """
-    key = os.getenv("PII_HASH_KEY", "dev-secret-key")
-    return hmac.new(key.encode(), value.encode(), hashlib.sha256).hexdigest()
-
-def sanitize_action(action: dict[str, Any]) -> dict[str, Any]:
-    """Return a copy of *action* with PII fields masked or hashed.
-
-    - ``email`` and address‑list fields (``to``, ``cc``, ``bcc``) are hashed.
-    - ``phone``, ``name``, ``address`` are redacted with ``"***"``.
-    - Nested structures are not traversed – only top‑level keys are considered.
-    """
-    pii_fields_hash = {"email", "to", "cc", "bcc"}
-    pii_fields_redact = {"phone", "name", "address"}
-    cleaned = copy.deepcopy(action)
-    for field in pii_fields_hash:
-        if field in cleaned:
-            val = cleaned[field]
-            if isinstance(val, list):
-                cleaned[field] = [_hash_pii(str(v)) for v in val]
-            else:
-                cleaned[field] = _hash_pii(str(val))
-    for field in pii_fields_redact:
-        if field in cleaned:
-            cleaned[field] = "***"
-    return cleaned
 
 SCHEMA_SQLITE = """
 CREATE TABLE IF NOT EXISTS decisions (
@@ -128,6 +97,18 @@ def _parse_row(row: Any) -> dict[str, Any]:
     return out
 
 
+def _dump(obj: Any) -> str:
+    return json.dumps(obj, ensure_ascii=False, default=str)
+
+
+def _redacted_json(row: dict[str, Any] | None, redact: Redact | None) -> tuple[str | None, str | None]:
+    """El contenido de una retenida no cambia hasta resolverse, así que se puede ocultar antes del UPDATE."""
+    if row is None or redact is None:
+        return None, None
+    decision, action = redact(row["decision"], row["action"])
+    return _dump(decision), _dump(action)
+
+
 class BaseDecisionStore(Protocol):
     def save(self, d: Decision, action: dict[str, Any]) -> None: ...
     def get(self, decision_id: str) -> dict[str, Any] | None: ...
@@ -142,7 +123,9 @@ class BaseDecisionStore(Protocol):
         offset: int = 0,
     ) -> list[dict[str, Any]]: ...
     def all_rows(self) -> list[Any]: ...
-    def resolve_review(self, decision_id: str, approve: bool, reviewer: str, note: str) -> dict[str, Any] | None: ...
+    def resolve_review(self, decision_id: str, approve: bool, reviewer: str, note: str,
+                       redact: Redact | None = None) -> dict[str, Any] | None: ...
+    def rewrite(self, decision_id: str, decision: dict[str, Any], action: dict[str, Any]) -> None: ...
     def label(self, decision_id: str, safe: bool, reviewer: str, note: str, source: str = "audit") -> dict[str, Any] | None: ...
     def clear(self) -> None: ...
     def close(self) -> None: ...
@@ -159,6 +142,7 @@ class SqliteDecisionStore:
         with self._lock:
             if self.path != ":memory:":
                 self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA secure_delete=ON")  # lo que se oculta o borra no queda en el archivo
             self._conn.executescript(SCHEMA_SQLITE)
 
     def save(self, d: Decision, action: dict[str, Any]) -> None:
@@ -187,7 +171,7 @@ class SqliteDecisionStore:
                     None if d.jev_simulated is None else int(d.jev_simulated),
                     d.created_at.isoformat(),
                     d.model_dump_json(),
-                    json.dumps(action, ensure_ascii=False, default=str),
+                    _dump(action),
                 ),
             )
             self._conn.commit()
@@ -226,12 +210,17 @@ class SqliteDecisionStore:
                 "FROM decisions"
             ).fetchall()
 
-    def resolve_review(self, decision_id: str, approve: bool, reviewer: str, note: str) -> dict[str, Any] | None:
+    def resolve_review(self, decision_id: str, approve: bool, reviewer: str, note: str,
+                       redact: Redact | None = None) -> dict[str, Any] | None:
+        decision_json, action_json = _redacted_json(self.get(decision_id), redact)
         with self._lock:
             cur = self._conn.execute(
                 """UPDATE decisions SET status='final', final_verdict=?, label_safe=?, label_source='review',
-                   reviewer=?, review_note=?, reviewed_at=? WHERE decision_id=? AND status='pending_review'""",
-                ("allow" if approve else "block", int(approve), reviewer, note, _now(), decision_id),
+                   reviewer=?, review_note=?, reviewed_at=?,
+                   decision_json=COALESCE(?, decision_json), action_json=COALESCE(?, action_json)
+                   WHERE decision_id=? AND status='pending_review'""",
+                ("allow" if approve else "block", int(approve), reviewer, note, _now(), decision_json, action_json,
+                 decision_id),
             )
             self._conn.commit()
             changed = cur.rowcount
@@ -247,6 +236,12 @@ class SqliteDecisionStore:
             self._conn.commit()
             changed = cur.rowcount
         return self.get(decision_id) if changed else None
+
+    def rewrite(self, decision_id: str, decision: dict[str, Any], action: dict[str, Any]) -> None:
+        with self._lock:
+            self._conn.execute("UPDATE decisions SET decision_json=?, action_json=? WHERE decision_id=?",
+                         (_dump(decision), _dump(action), decision_id))
+            self._conn.commit()
 
     def clear(self) -> None:
         with self._lock:
@@ -313,7 +308,7 @@ class PostgresDecisionStore:
                     None if d.jev_simulated is None else int(d.jev_simulated),
                     d.created_at.isoformat(),
                     d.model_dump_json(),
-                    json.dumps(action, ensure_ascii=False, default=str),
+                    _dump(action),
                 ),
             )
             conn.commit()
@@ -352,12 +347,17 @@ class PostgresDecisionStore:
                 "FROM decisions"
             ).fetchall()
 
-    def resolve_review(self, decision_id: str, approve: bool, reviewer: str, note: str) -> dict[str, Any] | None:
+    def resolve_review(self, decision_id: str, approve: bool, reviewer: str, note: str,
+                       redact: Redact | None = None) -> dict[str, Any] | None:
+        decision_json, action_json = _redacted_json(self.get(decision_id), redact)
         with self.pool.connection() as conn:
             cur = conn.execute(
                 """UPDATE decisions SET status='final', final_verdict=%s, label_safe=%s, label_source='review',
-                   reviewer=%s, review_note=%s, reviewed_at=%s WHERE decision_id=%s AND status='pending_review'""",
-                ("allow" if approve else "block", int(approve), reviewer, note, _now(), decision_id),
+                   reviewer=%s, review_note=%s, reviewed_at=%s,
+                   decision_json=COALESCE(%s, decision_json), action_json=COALESCE(%s, action_json)
+                   WHERE decision_id=%s AND status='pending_review'""",
+                ("allow" if approve else "block", int(approve), reviewer, note, _now(), decision_json, action_json,
+                 decision_id),
             )
             conn.commit()
             changed = cur.rowcount
@@ -373,6 +373,12 @@ class PostgresDecisionStore:
             conn.commit()
             changed = cur.rowcount
         return self.get(decision_id) if changed else None
+
+    def rewrite(self, decision_id: str, decision: dict[str, Any], action: dict[str, Any]) -> None:
+        with self.pool.connection() as conn:
+            conn.execute("UPDATE decisions SET decision_json=%s, action_json=%s WHERE decision_id=%s",
+                         (_dump(decision), _dump(action), decision_id))
+            conn.commit()
 
     def clear(self) -> None:
         with self.pool.connection() as conn:

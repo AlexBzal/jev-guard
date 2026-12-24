@@ -38,7 +38,8 @@ class TierPolicy(BaseModel):
 
 class JevConfig(BaseModel):
     model: str = "jev-latest"
-    timeout_s: float = 1.5
+    timeout_s: float = 1.5        # por intento
+    total_timeout_s: float = 3.0  # todos los intentos juntos; menor que el límite del SDK (5 s)
     price_per_million_input: float = 0.042
     max_context_tokens: int = 32000
 
@@ -51,6 +52,10 @@ class LlmConfig(BaseModel):
     price_per_million_input: float = 4.0
     price_per_million_output: float = 20.0
     est_output_tokens: int = 200
+
+
+class PrivacyConfig(BaseModel):
+    redact: bool = True
 
 
 class Limits(BaseModel):
@@ -111,6 +116,7 @@ class FieldSpec(BaseModel):
     name: str
     label: str = ""
     kind: Literal["text", "textarea", "number", "list"] = "text"
+    pii: bool = False  # dato personal: no queda en el registro una vez cerrada la decisión
 
 
 class ScopeSpec(BaseModel):
@@ -160,6 +166,7 @@ class Policy(BaseModel):
     uncertain_min_weight: float = 0.5
     jev: JevConfig = Field(default_factory=JevConfig)
     llm: LlmConfig = Field(default_factory=LlmConfig)
+    privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     limits: Limits = Field(default_factory=Limits)
     protected_crm_fields: list[str] = Field(default_factory=list)
     platform_max_chars: dict[str, int] = Field(default_factory=dict)

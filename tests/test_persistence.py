@@ -2,6 +2,7 @@
 import asyncio
 import json
 import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -142,3 +143,31 @@ async def test_redis_event_bus_mocked():
         bus.unsubscribe(sub)
         bus.close()
         stop_gate.set()
+
+
+def _wait(condition, seconds: float = 3.0) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_redis_listener_reconnects_after_a_drop(monkeypatch):
+    monkeypatch.setattr("guard.events.RECONNECT_MIN_S", 0.01)
+    broken, healthy = MagicMock(), MagicMock()
+    broken.get_message.side_effect = ConnectionError("corte")
+    messages = [{"type": "message", "data": "no es json"}, {"type": "message", "data": json.dumps({"n": 1})}]
+    healthy.get_message.side_effect = lambda **_: messages.pop(0) if messages else time.sleep(0.01)
+    client = MagicMock()
+    client.pubsub.side_effect = [broken, ConnectionError("sigue caído"), healthy]
+    got = []
+    with patch("redis.Redis.from_url", return_value=client), \
+            patch.object(RedisEventBus, "_dispatch_local", lambda self, event: got.append(event)):
+        bus = RedisEventBus("redis://localhost:6379/0")
+        assert _wait(lambda: got == [{"n": 1}])
+        healthy.subscribe.assert_called_with("jevguard:events")
+        bus.close()
+        bus._sub_thread.join(2)
+        assert not bus._sub_thread.is_alive()

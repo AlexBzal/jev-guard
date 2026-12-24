@@ -56,9 +56,15 @@ uncertain_min_weight: 0.5
 
 jev:
   model: jev-latest
-  timeout_s: 1.5
+  timeout_s: 1.5                   # por intento
+  total_timeout_s: 3.0             # todos los reintentos juntos: el SDK de los agentes espera 5 s
   price_per_million_input: 0.042   # USD, la salida es gratis
   max_context_tokens: 32000
+
+# Datos personales. Con `redact`, el registro y el flujo en vivo guardan correos, teléfonos, documentos y
+# campos `pii: true` como seudónimos. Las retenidas se guardan completas hasta que una persona decide.
+privacy:
+  redact: true
 
 llm:
   enabled: true                    # solo se usa si hay ANTHROPIC_API_KEY o un perfil de `ant auth login`

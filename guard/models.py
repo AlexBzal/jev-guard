@@ -264,6 +264,7 @@ class Decision(BaseModel):
     llm_used: bool = False
     status: Literal["final", "pending_review"] = "final"
     summary: str = Field(default="", description="Descripción breve de la acción, para personas")
+    redacted: bool = Field(default=False, description="Se ocultaron los datos personales al guardarla")
     sandbox: bool = Field(default=False, description="Evaluación de prueba: no se guarda ni cuenta en métricas")
     created_at: datetime = Field(default_factory=utcnow)
 
