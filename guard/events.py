@@ -18,6 +18,8 @@ log = logging.getLogger(__name__)
 
 Subscription = tuple[asyncio.AbstractEventLoop, asyncio.Queue]
 DEFAULT_REDIS_CHANNEL = "jevguard:events"
+RECONNECT_MIN_S = 0.5
+RECONNECT_MAX_S = 10.0
 
 
 class EventBus:
@@ -70,9 +72,13 @@ class RedisEventBus(EventBus):
     def __init__(self, redis_url: str, channel: str = DEFAULT_REDIS_CHANNEL, max_queue: int = 500):
         super().__init__(max_queue=max_queue)
         import redis
+        from redis.backoff import NoBackoff
+        from redis.retry import Retry
 
         self.channel = channel
-        self.redis_client = redis.Redis.from_url(redis_url, decode_responses=True)
+        # Publicar ocurre dentro de cada decisión: si Redis no responde, debe fallar pronto y no frenar al agente.
+        self.redis_client = redis.Redis.from_url(redis_url, decode_responses=True, socket_connect_timeout=0.5,
+                                                 socket_timeout=0.5, retry=Retry(NoBackoff(), 1))
         self._stop_event = threading.Event()
         self._sub_thread = threading.Thread(
             target=self._listen_redis, daemon=True, name="redis-sse-listener"
@@ -80,27 +86,36 @@ class RedisEventBus(EventBus):
         self._sub_thread.start()
 
     def _listen_redis(self) -> None:
-        pubsub = self.redis_client.pubsub()
-        pubsub.subscribe(self.channel)
-        try:
-            while not self._stop_event.is_set():
-                message = pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
-                if message and message.get("type") == "message":
-                    data = message.get("data")
-                    if data:
-                        try:
-                            event = json.loads(data)
-                            self._dispatch_local(event)
-                        except Exception as e:
-                            log.error("Error al procesar mensaje de Redis: %s", e)
-        except Exception as exc:
-            log.warning("Finalizó el listener de Redis Pub/Sub: %s", exc)
-        finally:
+        """Escucha hasta que se cierre el bus. Si la conexión se corta, vuelve a suscribirse con espera creciente."""
+        wait = RECONNECT_MIN_S
+        while not self._stop_event.is_set():
+            pubsub = None
             try:
-                pubsub.unsubscribe(self.channel)
-                pubsub.close()
-            except Exception:
-                pass
+                pubsub = self.redis_client.pubsub()
+                pubsub.subscribe(self.channel)
+                while not self._stop_event.is_set():
+                    message = pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                    wait = RECONNECT_MIN_S  # la conexión responde
+                    if message and message.get("type") == "message" and message.get("data"):
+                        self._deliver(message["data"])
+            except Exception as exc:
+                if self._stop_event.is_set():
+                    break
+                log.warning("Se perdió la conexión con Redis Pub/Sub (%s). Reintento en %.1f s.", exc, wait)
+                self._stop_event.wait(wait)
+                wait = min(wait * 2, RECONNECT_MAX_S)
+            finally:
+                if pubsub is not None:
+                    try:
+                        pubsub.close()
+                    except Exception:
+                        pass
+
+    def _deliver(self, data: str) -> None:
+        try:
+            self._dispatch_local(json.loads(data))
+        except Exception as exc:
+            log.error("Error al procesar mensaje de Redis: %s", exc)
 
     def publish(self, event: dict[str, Any]) -> None:
         payload = json.dumps(event, ensure_ascii=False, default=str)
